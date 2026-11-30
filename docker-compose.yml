@@ -36,7 +36,6 @@ services:
       - STRIPE_WEBHOOK_SECRET=${STRIPE_WEBHOOK_SECRET}
       - PACKETA_WEBHOOK_SECRET=${PACKETA_WEBHOOK_SECRET}
       - PUBLIC_API_URL=${PUBLIC_API_URL:-http://localhost:8000}
-      -
     depends_on:
       db:
         condition: service_healthy
