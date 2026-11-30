@@ -24,6 +24,7 @@ class Delivery(Base):
     addressId = Column(String(50), nullable=False)
     weight = Column(Float, nullable=False)
     value = Column(Float, nullable=False)
+    shipping_price = Column(Float, nullable=False, default=0, server_default="0")
     item_id = Column(Uuid, ForeignKey("item.id", ondelete="CASCADE"), nullable=False)
     buyer_id = Column(Uuid, ForeignKey("user.id", ondelete="CASCADE"), nullable=False)
 

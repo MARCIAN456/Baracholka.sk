@@ -29,6 +29,15 @@ def test_checkout_sends_exact_cents_to_stripe(client, db, fake_stripe, seller_he
     assert payment.amount == 19.99
 
 
+def test_checkout_adds_shipping_line_but_payment_is_item_price(client, db, fake_stripe, buyer_headers, item, draft_delivery):
+    checkout(client, buyer_headers, item["id"])
+
+    line_items = fake_stripe.created[0]["line_items"]
+    assert len(line_items) == 2
+    assert line_items[1]["price_data"]["unit_amount"] == 290
+    assert db.query(Payment).one().amount == 400
+
+
 def test_second_checkout_expires_old_session_and_reuses_payment(client, db, fake_stripe, buyer_headers, item, draft_delivery):
     checkout(client, buyer_headers, item["id"])
 

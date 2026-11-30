@@ -7,6 +7,17 @@ def test_create_delivery_is_draft_with_item_weight(client, draft_delivery):
     assert draft_delivery["value"] == 400
 
 
+def test_create_delivery_has_shipping_price(client, draft_delivery):
+    assert draft_delivery["shipping_price"] == 2.90
+
+
+def test_invalid_pickup_point_returns_400(client, buyer_headers, item):
+    response = client.post(f"/api/v1/delivery/create-delivery/{item['id']}", headers=buyer_headers,
+                           json={**DELIVERY_BODY, "addressId": "abc"})
+
+    assert response.status_code == 400
+
+
 def test_cannot_create_delivery_for_own_item(client, seller_headers, item):
     response = client.post(f"/api/v1/delivery/create-delivery/{item['id']}", headers=seller_headers, json=DELIVERY_BODY)
 

@@ -17,6 +17,7 @@ class DeliveryResponse(BaseModel):
     addressId: str
     weight: float
     value: float
+    shipping_price: float
     tracking_number: str | None = None
     status: DeliveryStatus
     item_id: uuid.UUID

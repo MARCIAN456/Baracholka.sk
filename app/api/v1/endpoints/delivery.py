@@ -2,8 +2,6 @@ import hmac
 import uuid
 import math
 
-import stripe
-
 from app.core.config import settings
 from fastapi import APIRouter, Depends, HTTPException, status, Query, Request
 from sqlalchemy.orm import Session
@@ -14,11 +12,17 @@ from app.models.item import Item
 from app.schemas.delivery import DeliveryResponse, DeliveryCreate, DeliveryStatus, DeliveryPaginatedResponse, \
     PacketaWebhookPayload
 from app.models.delivery import Delivery
-from app.models.payments import OrderStatus, Payout, PayoutStatus
+from app.models.payments import OrderStatus
 from app.models.user import User
 from app.core.limiter import limiter
+from app.service import delivery_service
+from app.service.packeta_service import PacketaClient, get_packeta_client
 
 router = APIRouter()
+
+# Packeta status codes handled by the webhook
+PACKETA_DELIVERED = 7
+PACKETA_RETURNED = 10
 
 ITEM_WEIGHT_KG = {
     "under_1kg": 1.0,
@@ -29,7 +33,8 @@ ITEM_WEIGHT_KG = {
 
 @router.post("/create-delivery/{item_id}", response_model=DeliveryResponse, status_code=status.HTTP_201_CREATED)
 @limiter.limit("10/minute")
-def create_delivery(request: Request, body: DeliveryCreate, item_id: uuid.UUID,  db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+def create_delivery(request: Request, body: DeliveryCreate, item_id: uuid.UUID,  db: Session = Depends(get_db), current_user: User = Depends(get_current_user),
+                    packeta: PacketaClient = Depends(get_packeta_client)):
 
     item = db.query(Item).filter(Item.id == item_id).first()
 
@@ -53,7 +58,14 @@ def create_delivery(request: Request, body: DeliveryCreate, item_id: uuid.UUID, 
         Delivery.buyer_id == current_user.id,
         Delivery.status != DeliveryStatus.RETURNED.value
     ).first()
+    if not packeta.validate_pickup_point(body.addressId):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid Packeta pickup point"
+        )
+
     weight = ITEM_WEIGHT_KG.get(item.weight, 5.0)
+    shipping_price = packeta.get_shipping_price(item.weight)
 
     if existing_delivery:
         if existing_delivery.payment and existing_delivery.payment.status in (OrderStatus.PAID.value, OrderStatus.COMPLETED.value):
@@ -68,6 +80,7 @@ def create_delivery(request: Request, body: DeliveryCreate, item_id: uuid.UUID, 
         existing_delivery.addressId = body.addressId
         existing_delivery.weight = weight
         existing_delivery.value = item.price
+        existing_delivery.shipping_price = shipping_price
 
         db.commit()
         db.refresh(existing_delivery)
@@ -82,6 +95,7 @@ def create_delivery(request: Request, body: DeliveryCreate, item_id: uuid.UUID, 
         addressId=body.addressId,
         weight=weight,
         value=item.price,
+        shipping_price=shipping_price,
         status=DeliveryStatus.DRAFT.value,
         item_id=item_id,
         buyer_id=current_user.id
@@ -166,71 +180,21 @@ def packeta_webhook(
     if not delivery:
         return {"status": "ignored", "reason": "Delivery not found"}
 
-    if payload.statusCode == 7:
-        delivery.status = DeliveryStatus.DELIVERED.value
-        if delivery.payment:
-            delivery.payment.status = OrderStatus.COMPLETED.value
-            if not delivery.payment.payout and delivery.item:
-                seller = delivery.item.owner
-                if seller:
-                    seller_iban = seller.iban
+    try:
+        if payload.statusCode == PACKETA_DELIVERED:
+            delivery_service.mark_delivered(db, delivery)
+            return {"status": "delivered"}
 
-                    new_payout = Payout(
-                        payment_id=delivery.payment.id,
-                        seller_id=delivery.item.user_id,
-                        amount=delivery.payment.amount,
-                        iban=seller_iban,
-                        status=PayoutStatus.PENDING.value,
-                    )
-                    db.add(new_payout)
+        if payload.statusCode == PACKETA_RETURNED:
+            if not delivery_service.mark_returned(db, delivery):
+                return {"status": "already_refunded"}
+            return {"status": "returned_and_refunded"}
+    except delivery_service.InvalidTransition as e:
+        return {"status": "ignored", "reason": str(e)}
+    except delivery_service.RefundFailed as e:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=str(e)
+        )
 
-        db.commit()
-        return {"status": "delivered"}
-
-    if payload.statusCode == 10:
-        if delivery.payment and delivery.payment.status == OrderStatus.REFUNDED.value:
-            return {"status": "already_refunded"}
-
-        if delivery.payment:
-            try:
-                stripe.api_key = settings.STRIPE_SECRET_KEY
-                session = stripe.checkout.Session.retrieve(delivery.payment.stripe_session_id)
-                if session.payment_intent:
-                    stripe.Refund.create(payment_intent=session.payment_intent)
-
-                delivery.payment.status = OrderStatus.REFUNDED.value
-            except stripe.error.StripeError as e:
-                db.rollback()
-
-                raise HTTPException(
-                    status_code=status.HTTP_502_BAD_GATEWAY,
-                    detail=f"Stripe refund error: {str(e)}"
-                )
-
-
-        delivery.status = DeliveryStatus.RETURNED.value
-        if delivery.item:
-            delivery.item.is_sold = False
-        db.commit()
-        return {"status": "returned_and_refunded"}
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    return {"status": "ignored", "reason": "Unsupported status code"}

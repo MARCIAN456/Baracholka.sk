@@ -1,5 +1,4 @@
 import uuid
-import random
 import math
 import stripe
 from app.core.config import settings
@@ -13,6 +12,7 @@ from app.models.user import User
 from app.models.item import Item
 from app.models.payments import Payment, OrderStatus, Payout
 from app.models.delivery import Delivery, DeliveryStatus
+from app.service.packeta_service import get_packeta_client
 
 router = APIRouter()
 
@@ -74,21 +74,32 @@ def create_checkout_session(request: Request, item_id: uuid.UUID, db: Session = 
                 detail="Payment provider error, please try again"
             )
 
+    line_items = [
+        {
+            "price_data": {
+                "currency": "eur",
+                "product_data": {
+                    "name": item.title,
+                    "description": item.description,
+                },
+                "unit_amount": int(round(item.price * 100)),
+            },
+            "quantity": 1,
+        }
+    ]
+    if delivery.shipping_price and delivery.shipping_price > 0:
+        line_items.append({
+            "price_data": {
+                "currency": "eur",
+                "product_data": {"name": "Doprava Packeta"},
+                "unit_amount": int(round(delivery.shipping_price * 100)),
+            },
+            "quantity": 1,
+        })
+
     session = stripe.checkout.Session.create(
         mode="payment",
-        line_items=[
-            {
-                "price_data": {
-                    "currency": "eur",
-                    "product_data": {
-                        "name": item.title,
-                        "description": item.description,
-                    },
-                    "unit_amount": int(round(item.price * 100)),
-                },
-                "quantity": 1,
-            }
-        ],
+        line_items=line_items,
         metadata={
             "item_id": str(item.id),
             "buyer_id": str(current_user.id),
@@ -174,7 +185,11 @@ def stripe_webhook(request: Request, payload: bytes = Depends(get_raw_body), db:
                 payment.delivery.status = DeliveryStatus.PENDING.value
 
                 if not payment.delivery.tracking_number:
-                    payment.delivery.tracking_number = f"Z{random.randint(100000000, 999999999)}"
+                    d = payment.delivery
+                    d.tracking_number = get_packeta_client().create_packet(
+                        name=d.username, email=d.email, phone=d.phone,
+                        point_id=d.addressId, value=d.value, weight=d.weight,
+                    )
 
                 db.query(Delivery).filter(
                     Delivery.item_id == payment.item_id,
