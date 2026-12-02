@@ -107,10 +107,10 @@ Aplikácia rieši bezpečný a štruktúrovaný predaj použitých vecí:
 - **Integrácia platobného servisu (Platobná brána):**
     - Napojenie na externú platobnú bránu (napr. Stripe / GoPay API) pre bezpečné online platby kartou.
     - Spracovanie webhooks pre overenie úspešnosti platby a zmenu stavu objednávky.
-- **Integrácia doručovacieho servisu (Packeta API):**
-    - Prepojenie s externým logistickým API služby Packeta (Zásielkovňa) pomocou HTTP klienta `httpx`.
-    - Možnosť výberu doručenia do výdajného miesta alebo samoobslužného Z-BOXu.
-    - Automatické generovanie údajov k zásielke a výpočet ceny dopravy.
+- **Doručenie cez Packeta (simulované):**
+    - Packeta neposkytuje testové prostredie a prístup k jej API vyžaduje podpísanú zmluvu, preto je API modelované triedou `MockPacketaClient` (`app/service/packeta_service.py`). Rozhranie zodpovedá reálnym operáciám (overenie výdajného miesta, cenník, vytvorenie zásielky), takže v produkcii stačí nahradiť mock klientom nad `httpx`.
+    - Výber výdajného miesta / Z-BOXu (`addressId`) a výpočet ceny dopravy podľa hmotnostnej kategórie; doprava je v Stripe Checkout samostatnou položkou.
+    - Zmena stavu doručenia (doručené → výplata predajcovi, vrátené → refundácia cez Stripe) je v `app/service/delivery_service.py`. Volá ju webhook `/api/v1/delivery/packeta_webhook` (s overením tokenu, pripravený pre reálnu integráciu) a v ukážke ju vykonáva administrátor v admin paneli.
 - **Manažment objednávok (Order Management):**
     - Prepojenie platby, dopravy a inzerátu do uceleného nákupného procesu (`Order` model so stavmi: `CREATED` -> `PAID` -> `SHIPPED` -> `DELIVERED`).
 - **Rozšírené vyhľadávanie a kategórie:**
