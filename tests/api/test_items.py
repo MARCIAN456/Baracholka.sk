@@ -172,3 +172,92 @@ def test_upload_to_foreign_item_returns_403(client, buyer_headers, item):
     response = client.post(f"/api/v1/items/{item['id']}/images", headers=buyer_headers, files=files)
 
     assert response.status_code == 403
+
+
+# --- Moderation ---
+
+PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 10
+
+
+def set_status(db, item_id, status):
+    from app.models.item import Item
+    db.get(Item, uuid.UUID(item_id)).status = status
+    db.commit()
+
+
+@pytest.mark.parametrize("status", ["pending", "rejected"])
+def test_not_accepted_item_detail_is_hidden(client, db, seller_headers, buyer_headers, status):
+    created = create_item(client, seller_headers)
+    set_status(db, created["id"], status)
+
+    assert client.get(f"/api/v1/items/get-item-by-id/{created['id']}").status_code == 404
+    assert client.get(f"/api/v1/items/get-item-by-id/{created['id']}", headers=seller_headers).status_code == 404
+
+
+@pytest.mark.parametrize("status", ["pending", "rejected"])
+def test_owner_gets_own_not_accepted_item(client, db, seller_headers, status):
+    created = create_item(client, seller_headers)
+    set_status(db, created["id"], status)
+
+    response = client.get(f"/api/v1/items/get_my_items/{created['id']}", headers=seller_headers)
+
+    assert response.status_code == 200
+    assert response.json()["status"] == status
+
+
+def test_foreign_item_via_my_items_returns_404(client, buyer_headers, item):
+    assert client.get(f"/api/v1/items/get_my_items/{item['id']}", headers=buyer_headers).status_code == 404
+
+
+@pytest.mark.parametrize("status", ["pending", "rejected"])
+def test_buying_not_accepted_item_returns_400(client, db, fake_stripe, seller_headers, buyer_headers, status):
+    from tests.helpers import DELIVERY_BODY, checkout
+    created = create_item(client, seller_headers)
+    set_status(db, created["id"], status)
+
+    delivery = client.post(f"/api/v1/delivery/create-delivery/{created['id']}", headers=buyer_headers, json=DELIVERY_BODY)
+
+    assert delivery.status_code == 400
+    assert checkout(client, buyer_headers, created["id"]).status_code == 400
+    assert fake_stripe.created == []
+
+
+def test_update_pending_item_returns_400(client, seller_headers):
+    created = create_item(client, seller_headers)  # new items are pending
+
+    response = client.patch(f"/api/v1/items/update-item/{created['id']}", headers=seller_headers, json={"price": 1})
+
+    assert response.status_code == 400
+    assert response.json()["detail"] == "Item is under moderation"
+
+
+@pytest.mark.parametrize("status", ["accepted", "rejected"])
+def test_update_sends_item_back_to_moderation(client, db, seller_headers, status):
+    created = create_item(client, seller_headers)
+    set_status(db, created["id"], status)
+
+    response = client.patch(f"/api/v1/items/update-item/{created['id']}", headers=seller_headers, json={"title": "New title"})
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "pending"
+    assert all(i["id"] != created["id"] for i in client.get("/api/v1/items/").json()["items"])
+
+
+def test_new_photo_sends_accepted_item_back_to_moderation(client, seller_headers, item, monkeypatch):
+    monkeypatch.setattr(items_endpoint, "upload_photo", lambda f: {"image_url": "https://img.test/a.png", "public_id": "a"})
+
+    response = client.post(f"/api/v1/items/{item['id']}/images", headers=seller_headers, files=[("files", ("a.png", PNG, "image/png"))])
+
+    assert response.status_code == 201
+    mine = client.get(f"/api/v1/items/get_my_items/{item['id']}", headers=seller_headers).json()
+    assert mine["status"] == "pending"
+
+
+def test_photo_upload_to_pending_item_is_allowed(client, seller_headers, monkeypatch):
+    # The frontend uploads photos right after creating the item, while it is pending.
+    monkeypatch.setattr(items_endpoint, "upload_photo", lambda f: {"image_url": "https://img.test/a.png", "public_id": "a"})
+    created = create_item(client, seller_headers)
+
+    response = client.post(f"/api/v1/items/{created['id']}/images", headers=seller_headers, files=[("files", ("a.png", PNG, "image/png"))])
+
+    assert response.status_code == 201

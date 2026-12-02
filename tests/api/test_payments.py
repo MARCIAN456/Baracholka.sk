@@ -2,7 +2,7 @@ import stripe
 
 from app.models.item import Item
 from app.models.payments import Payment
-from tests.helpers import checkout, create_delivery, send_stripe_event
+from tests.helpers import accept_item, checkout, create_delivery, send_stripe_event
 
 
 def test_checkout_without_delivery_returns_400(client, fake_stripe, buyer_headers, item):
@@ -18,6 +18,7 @@ def test_checkout_own_item_returns_400(client, fake_stripe, seller_headers, item
 
 def test_checkout_sends_exact_cents_to_stripe(client, db, fake_stripe, seller_headers, buyer_headers, item):
     client.patch(f"/api/v1/items/update-item/{item['id']}", headers=seller_headers, json={"price": 19.99})
+    accept_item(db, item["id"])  # an edited item goes back to moderation
     create_delivery(client, buyer_headers, item["id"])
 
     response = checkout(client, buyer_headers, item["id"])
