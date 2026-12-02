@@ -1,3 +1,4 @@
+import logging
 import math
 import uuid
 from sqlalchemy import or_
@@ -20,6 +21,8 @@ from app.schemas.item import ItemImageResponse
 
 ALLOWED_IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"]
 MAX_IMAGE_SIZE = 5 * 1024 * 1024
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
@@ -129,12 +132,27 @@ def get_my_items(
     )
 
 
+@router.get("/get_my_items/{item_id}", response_model=ItemDetailedResponse, status_code=status.HTTP_200_OK)
+@limiter.limit("60/minute")
+def get_my_item_by_id(request: Request, item_id: uuid.UUID, db: Session = Depends(get_db),
+                      current_user: User = Depends(get_current_user)):
+    item = db.query(Item).filter(Item.id == item_id, Item.user_id == current_user.id).first()
+
+    if not item:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Item not found"
+        )
+
+    return item
+
+
 @router.get("/get-item-by-id/{item_id}", response_model=ItemDetailedResponse, status_code=status.HTTP_200_OK)
 @limiter.limit("60/minute")
 def get_item_by_id(request: Request, item_id: uuid.UUID, db: Session = Depends(get_db)):
     item = db.query(Item).filter(Item.id == item_id).first()
 
-    if not item:
+    if not item or item.status != ItemStatus.ACCEPTED.value:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Item not found"
@@ -174,11 +192,12 @@ def delete_item(item_id: uuid.UUID, db: Session = Depends(get_db), current_user 
     db.delete(current_item)
     db.commit()
 
+    # The item is already deleted from the DB; a Cloudinary outage must not fail the request.
     for public_id in public_ids:
         try:
             delete_photo(public_id)
         except Exception:
-            pass
+            logger.exception("Failed to delete photo %s from Cloudinary", public_id)
 
 @router.patch("/update-item/{item_id}", response_model=ItemResponse)
 def update_item(request: Request,
@@ -206,10 +225,19 @@ def update_item(request: Request,
             detail="Sold item cannot be edited"
         )
 
+    if item.status == ItemStatus.PENDING.value:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Item is under moderation"
+        )
+
     updated_item = body.model_dump(exclude_unset=True, exclude_none=True)
 
     for field, value in updated_item.items():
         setattr(item, field, value)
+
+    # Any change of an accepted or rejected item has to be approved again.
+    item.status = ItemStatus.PENDING.value
 
     db.commit()
     db.refresh(item)
@@ -285,6 +313,11 @@ def upload_item_image(
         db.add(new_image)
         uploaded_records.append(new_image)
 
+    # New photos of an approved item have to be approved again.
+    # Pending items may get photos: the frontend uploads them right after create/update.
+    if item.status == ItemStatus.ACCEPTED.value:
+        item.status = ItemStatus.PENDING.value
+
     db.commit()
 
     for img in uploaded_records:
@@ -329,7 +362,7 @@ def delete_item_image(
     try:
         delete_photo(public_id)
     except Exception:
-        pass
+        logger.exception("Failed to delete photo %s from Cloudinary", public_id)
 
     return {"message": "Image deleted successfully"}
 
