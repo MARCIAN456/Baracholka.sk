@@ -296,5 +296,6 @@ docker-compose.yml
 7. Docker a Docker Compose: https://docs.docker.com/
 8. AI nástroje:
    - Antigravity – konzultácia architektúry, ladenie chýb pri serializácii Pydantic schém,
-   - Claude (Claude Code) – Docker konfigurácia frontendu (nginx), služba Stripe CLI v Docker Compose, pravidlá moderácie inzerátov a ich testy, logovanie chýb Cloudinary, kontrola projektu,
-   - [DOPLŇ: ďalšie použitie AI, napr. pri frontende]
+   - Claude (Claude Code) – celý webový frontend (React), jeho Docker konfigurácia (nginx), služba Stripe CLI v Docker Compose, pomoc pri časti backendu (pravidlá moderácie inzerátov a ich testy, logovanie chýb Cloudinary) a kontrola projektu.
+
+   Backend (API, databáza, platby, doručenie, admin panel) som približne na 90 % napísal sám.
