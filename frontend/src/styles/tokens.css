@@ -1,0 +1,34 @@
+/* Dizajnové tokeny – rovnaké hodnoty ako premenné v Figma súbore „Baracholka.sk – Web Design“. */
+:root {
+  --green: #2f5d50;
+  --sage: #7fa77f;
+  --cream: #e9e4d8;
+  --paper: #f7f5f0;
+  --coral: #e07a5f;
+  --coral-dark: #c9634a;
+  --green-dark: #244a40;
+  --ink: #1f2a26;
+  --muted: #5e6b66;
+  --white: #ffffff;
+  --line: #d9d3c4;
+  --green-soft: #dce8dc;
+  --coral-soft: #f8e0d8;
+
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 20px;
+  --radius-pill: 999px;
+
+  --font-display: 'Fraunces', Georgia, serif;
+  --font-body: 'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif;
+
+  --shadow-card: 0 4px 16px rgb(31 42 38 / 6%);
+  --shadow-lift: 0 12px 40px rgb(31 42 38 / 10%);
+
+  --page-max: 1440px;
+  --page-pad: 64px;
+}
+
+@media (max-width: 960px) {
+  :root { --page-pad: 24px; }
+}
