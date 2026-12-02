@@ -64,5 +64,29 @@ services:
         condition: service_started
     volumes:
       - .:/app
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        VITE_API_URL: ${VITE_API_URL:-http://localhost:8000/api/v1}
+    container_name: baracholka_frontend
+    restart: always
+    ports:
+      - "3000:80"
+    depends_on:
+      - api
+  stripe:
+      image: stripe/stripe-cli:latest
+      container_name: baracholka_stripe
+      restart: unless-stopped
+      command: >
+        listen                                                                                                                                                                                                                      
+        --api-key ${STRIPE_SECRET_KEY}                                                                                                                                                                                              
+        --events checkout.session.completed,checkout.session.expired                                                                                                                                                                
+        --forward-to http://api:8000/api/v1/payments/webhook
+      depends_on:
+        - api
+      profiles:
+        - stripe
 volumes:
   postgres_data:
