@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_current_user, get_db
 from app.schemas.payments import CheckoutSessionResponse, PayoutPaginatedResponse
 from app.models.user import User
-from app.models.item import Item
+from app.models.item import Item, ItemStatus
 from app.models.payments import Payment, OrderStatus, Payout
 from app.models.delivery import Delivery, DeliveryStatus
 from app.service.packeta_service import get_packeta_client
@@ -38,6 +38,12 @@ def create_checkout_session(request: Request, item_id: uuid.UUID, db: Session = 
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="You cant buy your own item"
         )
+
+    if item.status != ItemStatus.ACCEPTED.value:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Item under moderation"
+    )
 
     delivery = db.query(Delivery).filter(
         Delivery.item_id == item_id,

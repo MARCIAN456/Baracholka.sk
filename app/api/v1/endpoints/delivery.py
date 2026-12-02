@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from enum import Enum
 
 from app.api.deps import get_current_user, get_db
-from app.models.item import Item
+from app.models.item import Item, ItemStatus
 from app.schemas.delivery import DeliveryResponse, DeliveryCreate, DeliveryStatus, DeliveryPaginatedResponse, \
     PacketaWebhookPayload
 from app.models.delivery import Delivery
@@ -52,6 +52,11 @@ def create_delivery(request: Request, body: DeliveryCreate, item_id: uuid.UUID, 
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="You cant buy your own item"
+        )
+    if item.status != ItemStatus.ACCEPTED.value:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Item under moderation"
         )
     existing_delivery = db.query(Delivery).filter(
         Delivery.item_id == item_id,
