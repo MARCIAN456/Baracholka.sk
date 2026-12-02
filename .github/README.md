@@ -1,8 +1,14 @@
 # Baracholka.sk
 
-A REST API for a second-hand marketplace with **escrow payments**. A buyer pays through Stripe. The money is held until Packeta confirms delivery, and only then is the seller paid out. If the parcel comes back, the buyer is refunded automatically and the item is listed again.
+A second-hand marketplace with **escrow payments**. A buyer pays through Stripe. The money is held until the parcel is delivered, and only then is the seller paid out. If the parcel comes back, the buyer is refunded automatically and the item is listed again.
 
-Built with FastAPI, PostgreSQL, Stripe, Packeta and Cloudinary.
+The project has three parts:
+
+- **REST API** (FastAPI): the core logic;
+- **web frontend** (React): the interface for buyers and sellers;
+- **admin panel** (SQLAdmin): moderation, deliveries and payouts.
+
+Built with FastAPI, PostgreSQL, Stripe, Cloudinary, React and Docker.
 
 ## Features
 
@@ -11,18 +17,29 @@ Built with FastAPI, PostgreSQL, Stripe, Packeta and Cloudinary.
   - create, edit and delete items;
   - up to 5 photos per item (max 5 MB each), stored on Cloudinary, with the file contents checked to be real images;
   - search, price and category filters, pagination.
-- **Moderation:** new items are `pending` and stay hidden until they are accepted.
+- **Moderation:**
+  - new items are `pending` and stay hidden until an admin accepts them;
+  - items that are not accepted cannot be viewed or bought;
+  - an item cannot be edited while it is under review;
+  - editing an accepted or rejected item (or adding a photo) sends it back to review.
 - **Escrow checkout (Stripe):**
   - exact amounts in cents;
   - a single active checkout session per buyer;
   - idempotent webhooks, so a repeated Stripe event never charges or refunds twice;
   - if two buyers pay for the same item at once, the late payment is refunded automatically.
-- **Delivery (Packeta):**
-  - the buyer creates a delivery draft before paying;
-  - a webhook protected by a shared token tracks the parcel;
+- **Delivery (Packeta, simulated):**
+  - the buyer picks a pickup point or Z-BOX before paying; shipping is priced by item weight;
+  - after payment a parcel with a tracking number is created;
+  - the admin changes the delivery status (a token-protected Packeta webhook is ready for a real integration);
   - delivered → the payment is completed and a payout is created for the seller;
   - returned → the buyer is refunded and the item goes back on sale.
-- **Payouts:** sellers add an IBAN, and a payout is created automatically after delivery.
+- **Payouts:** sellers add an IBAN. A payout is created automatically after delivery, and the admin marks it as paid after the bank transfer.
+- **Admin panel** (separate app on port 8001, `ADMIN` role only):
+  - users (search);
+  - items (accept / reject);
+  - payments (read-only);
+  - deliveries (in transit / ready for pickup / delivered / returned);
+  - payouts (mark as paid / reject).
 - **Rate limiting** with slowapi on every public endpoint (login: 5 requests/minute).
 
 ## Tech stack
@@ -32,10 +49,12 @@ Built with FastAPI, PostgreSQL, Stripe, Packeta and Cloudinary.
 | Web framework | FastAPI, Pydantic v2, Uvicorn |
 | Database | PostgreSQL 15, SQLAlchemy 2, Alembic |
 | Payments | Stripe Checkout, webhooks, refunds |
-| Delivery | Packeta webhook |
+| Delivery | Packeta (mock client and webhook) |
 | File storage | Cloudinary |
 | Auth | PyJWT, bcrypt |
-| Tests | pytest, FastAPI `TestClient`, SQLite in memory |
+| Admin panel | SQLAdmin |
+| Frontend | React 19, TypeScript, Vite, React Router, CSS Modules |
+| Tests | pytest, FastAPI `TestClient`, SQLite in memory; Vitest, Testing Library |
 | Infrastructure | Docker, Docker Compose |
 
 ## Order flow
@@ -53,17 +72,21 @@ sequenceDiagram
     Buyer->>Stripe: pays
     Stripe->>API: webhook checkout.session.completed
     API->>API: payment = paid, item = sold, delivery gets a tracking number
-    Packeta->>API: webhook status 7 (delivered)
+    Packeta->>API: status 7 (delivered), set by the admin in the demo
     API->>API: payment = completed, payout for the seller = pending
     Note over Packeta,API: status 10 (returned): Stripe refund and the item is listed again
 ```
+
+### Why Packeta is simulated
+
+Packeta has no sandbox, and its API requires a signed contract. The API is therefore modelled by `MockPacketaClient` (`app/service/packeta_service.py`). Its interface matches the real operations (pickup point check, price list, parcel creation), so in production it can be replaced by a real client built on `httpx`. Status changes (`app/service/delivery_service.py`) are triggered by the `/api/v1/delivery/packeta_webhook` webhook or, in the demo, by the admin in the admin panel.
 
 ## Running with Docker
 
 ### Requirements
 
 - Docker and Docker Compose
-- Stripe test keys, and optionally the [Stripe CLI](https://docs.stripe.com/stripe-cli) for local webhooks
+- Stripe test keys (the [Stripe CLI](https://docs.stripe.com/stripe-cli) runs as a Docker service)
 - A Cloudinary account (free tier), needed only for photo uploads
 
 ### 1. Configure the environment
@@ -84,7 +107,9 @@ Fill in `.env`:
 | `STRIPE_WEBHOOK_SECRET` | Printed by `stripe listen` (see step 5) |
 | `CLOUDINARY_*` | Cloudinary dashboard (needed only for photo uploads) |
 | `PACKETA_WEBHOOK_SECRET` | Any random string |
-| `PUBLIC_API_URL` | Base URL for Stripe success and cancel redirects (default `http://localhost:8000`) |
+| `PUBLIC_API_URL` | Frontend URL that Stripe redirects to after payment (Docker: `http://localhost:3000`, `npm run dev`: `http://localhost:5173`) |
+| `ADMIN_SECRET_KEY` | Session key of the admin panel; generate it like `SECRET_KEY` |
+| `ADMIN_HTTPS_ONLY` | `true` when the admin panel is served over HTTPS |
 
 > `DATABASE_URL` in `.env` is used only when running **without** Docker.
 > Docker Compose builds its own URL that points to the `db` container.
@@ -95,15 +120,19 @@ Fill in `.env`:
 docker compose up --build -d
 ```
 
-This starts two containers:
+This starts four containers:
 
-- `db`: PostgreSQL 15. Data is kept in the `postgres_data` volume.
-- `api`: waits until the database is healthy, runs `alembic upgrade head` and starts the server on port 8000.
+| Service | URL | What |
+| --- | --- | --- |
+| `frontend` | http://localhost:3000 | Web app (built with Vite, served by nginx) |
+| `api` | http://localhost:8000/docs | REST API; waits for the database, runs `alembic upgrade head` |
+| `admin` | http://localhost:8001/admin | Admin panel (bound to `127.0.0.1` only) |
+| `db` | `localhost:5432` | PostgreSQL 15; data is kept in the `postgres_data` volume |
 
 ### 3. Check that it works
 
 ```bash
-docker compose ps                  # both containers should be "running"
+docker compose ps                  # all containers should be "running"
 docker compose logs -f api         # follow the API logs (Ctrl+C to exit)
 curl http://localhost:8000/health  # {"status":"ok", ...}
 ```
@@ -120,16 +149,33 @@ curl http://localhost:8000/health  # {"status":"ok", ...}
 docker compose exec api python seed.py
 ```
 
-### 5. Receive Stripe webhooks locally
+This creates 25 accepted items, 3 items waiting for review, 10 orders in different states, and these accounts:
+
+| Email | Role | Password |
+| --- | --- | --- |
+| `admin@baracholka.sk` | admin | `password123` |
+| `predajca@baracholka.sk` | seller (has an IBAN) | `password123` |
+| `kupujuci@baracholka.sk` | buyer | `password123` |
+
+To make another registered account an admin:
 
 ```bash
-stripe listen --forward-to localhost:8000/api/v1/payments/webhook
+docker compose exec api python -m app.scripts.create_admin <email>
 ```
 
-Put the printed `whsec_...` value into `STRIPE_WEBHOOK_SECRET` in `.env`, then recreate the container so it reads the new value:
+### 5. Receive Stripe webhooks locally
+
+The `stripe` service (Stripe CLI) forwards Stripe events to the API. It starts only with the `stripe` profile:
 
 ```bash
-docker compose up -d api
+docker compose --profile stripe up -d --build
+docker compose logs stripe   # prints "Your webhook signing secret is whsec_..."
+```
+
+Put the printed `whsec_...` value into `STRIPE_WEBHOOK_SECRET` in `.env`, then recreate the containers so they read the new value:
+
+```bash
+docker compose up -d api admin
 ```
 
 (`docker compose restart` does **not** reload `.env`.)
@@ -140,7 +186,7 @@ docker compose up -d api
 | --- | --- |
 | `docker compose down` | Stop the containers; database data is kept |
 | `docker compose down -v` | Stop and **delete all database data** |
-| `docker compose up --build -d` | Rebuild after changing `requirements.txt` |
+| `docker compose up --build -d` | Rebuild after changing `requirements.txt` or the frontend |
 | `docker compose exec api alembic upgrade head` | Apply new migrations manually |
 | `docker compose exec api python -m pytest` | Run the tests inside the container |
 
@@ -156,6 +202,14 @@ uvicorn app.main:app --reload
 
 `DATABASE_URL` in `.env` must point to a running PostgreSQL instance. All settings are listed in [`.env.example`](../.env.example).
 
+## Usage
+
+1. Open http://localhost:3000, register, add an IBAN in your profile and create an item with photos.
+2. In the admin panel (http://localhost:8001/admin, `admin@baracholka.sk`), accept the item under *Inzeráty*. Only then does it appear in the catalogue.
+3. As another user (for example `kupujuci@baracholka.sk`), open the item, pick a Packeta pickup point and pay with the test card `4242 4242 4242 4242` (any future date and CVC).
+4. The order appears under *Moje objednávky* with its delivery status.
+5. In the admin panel, set the delivery to *Doručené*: a payout is created for the seller, which you mark as paid under *Výplaty*. Setting *Vrátené* refunds the buyer and lists the item again.
+
 ## API overview
 
 All endpoints are under `/api/v1`. Full schemas are in Swagger at `/docs`.
@@ -169,6 +223,7 @@ All endpoints are under `/api/v1`. Full schemas are in Swagger at `/docs`.
 | GET | `/items/` | | List accepted, unsold items with search, filters and pagination |
 | GET | `/items/get-item-by-id/{id}` | | Item details |
 | GET | `/items/get_my_items` | ✓ | Your items |
+| GET | `/items/get_my_items/{id}` | ✓ | One of your items, in any moderation status |
 | POST | `/items/create-item` | ✓ | Create an item |
 | PATCH | `/items/update-item/{id}` | ✓ | Update your item |
 | DELETE | `/items/{id}` | ✓ | Delete your item |
@@ -180,42 +235,59 @@ All endpoints are under `/api/v1`. Full schemas are in Swagger at `/docs`.
 | POST | `/delivery/packeta_webhook` | token | Packeta status updates |
 | POST | `/payments/create-checkout-session/{item_id}` | ✓ | Start a Stripe checkout |
 | POST | `/payments/webhook` | signature | Stripe events |
+| GET | `/payments/success`, `/payments/cancel` | | Stripe redirect targets |
 | GET | `/payments/payouts/my` | ✓ | Your payouts |
 
 ## Tests
+
+### Backend (129 tests)
 
 ```bash
 pip install -r requirements.txt
 python -m pytest
 ```
 
-The tests run on in-memory SQLite. Stripe, Packeta and Cloudinary are replaced with fakes, so no keys or network access are needed. 70+ tests cover:
+The tests run on in-memory SQLite. Stripe, Packeta and Cloudinary are replaced with fakes, so no keys or network access are needed. They cover:
 
 - authentication and JWT edge cases (expired token, foreign signature, unknown user);
 - access control (users cannot see or change other people's items and deliveries);
 - the full payment flow, including duplicate webhooks, two buyers paying at once and failed refunds;
-- the Packeta delivered and returned flows, and payout creation.
+- item moderation;
+- the Packeta delivered and returned flows, payouts and the admin panel.
+
+### Frontend (41 tests)
+
+```bash
+cd frontend
+npm install
+npm test        # Vitest
+npm run lint    # oxlint
+```
 
 ## Project structure
 
 ```
 app/
+├── admin/          # admin panel (SQLAdmin): login, views and actions
 ├── api/
 │   ├── deps.py     # DB session and current-user dependencies
 │   └── v1/endpoints/   # auth, users, items, delivery, payments
 ├── core/           # settings, database, security (JWT, bcrypt), rate limiter
 ├── models/         # SQLAlchemy models
 ├── schemas/        # Pydantic request and response models
-├── service/        # Cloudinary integration
+├── scripts/        # create_admin.py
+├── service/        # Packeta mock, delivery status changes, Cloudinary
 └── main.py         # FastAPI app
 alembic/            # Database migrations
+frontend/           # React frontend (see frontend/README.md)
 tests/              # pytest suite
 seed.py             # Demo data
 ```
 
 ## Roadmap
 
-- Admin panel for moderation and payouts (in progress)
+- Automatic seller payouts with Stripe Connect (today the admin transfers the money and marks the payout as paid)
+- Real Packeta integration once there is a contract
 - More RESTful route names (`/items/{id}` instead of `/items/get-item-by-id/{id}`)
 - Store money as `Decimal`/`Numeric` instead of `Float`
 - CI with GitHub Actions (tests on every push)
