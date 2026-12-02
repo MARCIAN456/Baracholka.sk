@@ -1,0 +1,71 @@
+.app { min-height: 100vh; display: flex; flex-direction: column; }
+.main { flex: 1; }
+
+/* ---------- Header ---------- */
+.header {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  background: var(--paper);
+  border-bottom: 1px solid var(--line);
+}
+.headerInner {
+  max-width: var(--page-max);
+  margin: 0 auto;
+  min-height: 80px;
+  padding: 12px var(--page-pad);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 32px;
+}
+.logo { font-family: var(--font-display); font-weight: 600; font-size: 26px; line-height: 32px; color: var(--green); white-space: nowrap; }
+.logo span { color: var(--coral); }
+
+.search {
+  flex: 0 1 460px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 46px;
+  padding: 0 6px 0 18px;
+  background: var(--white);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  color: var(--muted);
+}
+.search:focus-within { border-color: var(--green); box-shadow: 0 0 0 3px var(--green-soft); }
+.search input { flex: 1; min-width: 0; border: 0; outline: none; background: transparent; color: var(--ink); }
+.search input::placeholder { color: var(--muted); }
+
+.nav { display: flex; align-items: center; gap: 28px; }
+.navLink { font-weight: 500; white-space: nowrap; }
+.navLink:hover, .navLinkActive { color: var(--green); text-decoration: underline; text-underline-offset: 6px; text-decoration-thickness: 2px; }
+
+@media (max-width: 1080px) {
+  .headerInner { flex-wrap: wrap; gap: 12px 20px; }
+  .search { order: 3; flex: 1 1 100%; }
+  .nav { gap: 16px; }
+}
+@media (max-width: 640px) {
+  .navLink { display: none; }
+}
+
+/* ---------- Footer ---------- */
+.footer { background: var(--green); color: var(--paper); }
+.footerInner {
+  max-width: var(--page-max);
+  margin: 0 auto;
+  padding: 48px var(--page-pad);
+  display: flex;
+  justify-content: space-between;
+  gap: 40px;
+  flex-wrap: wrap;
+}
+.footerBrand { display: flex; flex-direction: column; gap: 10px; }
+.footerBrand .logo { color: var(--cream); }
+.footerBrand p { color: var(--cream); font-size: 14px; }
+.footerCols { display: flex; gap: 80px; flex-wrap: wrap; }
+.footerCol { display: flex; flex-direction: column; gap: 10px; font-size: 14px; }
+.footerCol :global(.caption) { color: var(--sage); }
+.footerCol a:hover { text-decoration: underline; }
